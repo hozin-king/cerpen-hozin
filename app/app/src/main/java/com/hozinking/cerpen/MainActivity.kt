@@ -1322,6 +1322,22 @@ class MainActivity : AppCompatActivity() {
         syncProgressText.visibility = View.GONE
     }
 
+    /**
+     * Perbaikan Des 2026 (bug refresh): bind ulang baris daftar yang
+     * sedang tampil TANPA membuat ulang adapter (posisi scroll tetap).
+     * Rebind memicu CoverCache.loadInto lagi per baris, jadi thumb/
+     * cover yang BARU tiba di server (atau baru berhasil diunduh)
+     * langsung dicoba tampil — sebelumnya refresh yang menemukan
+     * katalog tidak berubah (changed = false) tidak menyentuh daftar
+     * sama sekali, sehingga placeholder cover tetap placeholder walau
+     * gambarnya sudah ada di server. Dipanggil tiap sync sukses,
+     * berubah atau tidak (selama tidak offline / terkunci versi).
+     */
+    private fun rebindVisibleLists() {
+        listOf(cerpenList, newsList, komikList, historyList, bookmarkList, seriesBookmarkList)
+            .forEach { it.adapter?.notifyDataSetChanged() }
+    }
+
     // ============ AUTO-UPDATE KONTEN (v1.1.6) ============
     // Tiap buka aplikasi / kembali ke aplikasi: cek manifest GitHub dan
     // perbarui katalog konten baru (cerpen/berita/komik) secara otomatis,
@@ -1354,6 +1370,12 @@ class MainActivity : AppCompatActivity() {
         }) { result ->
             setSyncBusy(false)
             hideSyncProgress()
+            // Perbaikan Des 2026: tarikan refresh yang terjadi SELAMA
+            // auto-sync sedang jalan memicu syncNow() yang langsung
+            // return (syncBusy) — spinner-nya tidak pernah dimatikan
+            // siapa pun, karena callback auto-sync ini tidak menyentuh
+            // swipeRefresh. Matikan di sini supaya tidak nyangkut.
+            swipeRefresh.isRefreshing = false
             if (result.versionLocked) {
                 serverVersionLocked = true
                 setVersionLockedPersisted(true)
@@ -1368,6 +1390,11 @@ class MainActivity : AppCompatActivity() {
                 if (result.changed) {
                     loadContent()
                     Toast.makeText(this, "Konten diperbarui", Toast.LENGTH_SHORT).show()
+                } else if (!result.offline) {
+                    // Perbaikan Des 2026: katalog tidak berubah bukan
+                    // berarti gambar tidak berubah — cover/thumb yang
+                    // baru tiba di server tetap harus dicoba tampil.
+                    rebindVisibleLists()
                 }
             }
         }
@@ -1379,9 +1406,17 @@ class MainActivity : AppCompatActivity() {
         // sync konten sedang sibuk).
         fetchRemoteConfig()
         // Cegah sync ganda (auto + tarik bersamaan).
-        if (syncBusy) return
+        // Perbaikan Des 2026 (bug refresh): SwipeRefreshLayout sudah
+        // menyalakan spinner SEBELUM memanggil listener ini — return
+        // tanpa mematikannya membuat spinner berputar selamanya.
+        // Dulu kedua return awal ini tidak menyentuh isRefreshing.
+        if (syncBusy) {
+            swipeRefresh.isRefreshing = false
+            return
+        }
         // v1.1.32: versi dikunci server — sync diblokir sampai update.
         if (serverVersionLocked) {
+            swipeRefresh.isRefreshing = false
             showVersionLockedDialog()
             return
         }
@@ -1410,6 +1445,11 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     // v1.1.35: jangan lagi "Sudah terbaru / tidak ada
                     // internet" — dua keadaan itu pesannya dipisah.
+                    // Perbaikan Des 2026: walau katalog tidak berubah,
+                    // bind ulang daftar supaya cover/thumb yang baru
+                    // tiba di server dicoba tampil (lihat
+                    // rebindVisibleLists) — jangan diam di placeholder.
+                    if (!result.offline) rebindVisibleLists()
                     Toast.makeText(this, syncUnchangedToast(result), Toast.LENGTH_SHORT).show()
                 }
             }

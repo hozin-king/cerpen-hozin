@@ -515,6 +515,21 @@ object CoverCache {
     private fun thumbKey(assetPath: String, reqWidth: Int) = "$assetPath@thumb@$reqWidth"
 
     /**
+     * Buang SEMUA bitmap cache untuk satu assetPath (full di semua
+     * reqWidth + thumb). Dipakai setelah byte baru gambar itu tiba
+     * (unduh full) supaya decode berikutnya membaca byte baru dari
+     * disk, bukan bitmap lama yang masih tersimpan di memori.
+     * Tanpa ini, cover yang diperbarui server dengan nama file yang
+     * sama tetap tampil versi lama sampai proses aplikasi mati.
+     */
+    fun invalidate(assetPath: String) {
+        val prefix = "$assetPath@"
+        for (key in cache.snapshot().keys) {
+            if (key.startsWith(prefix)) cache.remove(key)
+        }
+    }
+
+    /**
      * Muat gambar ke ImageView secara asinkron (v1.1.5, lazy render):
      * placeholder langsung tampil, dekripsi+dekode di thread latar.
      * Tag view = assetPath; bila holder sudah di-recycle untuk item
@@ -535,6 +550,10 @@ object CoverCache {
      * thumb — full TIDAK diunduh di latar (hemat data; full diunduh
      * on-demand saat detail dibuka). Thumb yang sudah didekode juga
      * di-cache di memori supaya scroll bolak-balik tidak mengunduh ulang.
+     * Perbaikan Des 2026: pengecualian SATU — bila thumb CMS tidak ada
+     * (404 di D1), daftar memakai full sekali (downscale di memori,
+     * lalu tersimpan .enc lokal); tanpa ini cover tanpa thumb di D1
+     * selamanya placeholder di daftar. Lihat blok fallback di bawah.
      * v1.1.37: [fallbackUrl] — URL gambar asli di luar CMS (dipakai
      * daftar berita: sebagian besar artikel tidak punya thumb CMS
      * karena sync melewatkan artikel ber-image_url eksternal). Bila
@@ -612,11 +631,45 @@ object CoverCache {
                         }
                     }
                 }
+                // Perbaikan Des 2026 (bug thumbnail daftar): thumb CMS
+                // tidak ada (404 — baris "<path>.thumb.enc" belum ada di
+                // D1 untuk gambar ini) JANGAN berhenti di placeholder.
+                // Dulu: daftar (loadFull = false) langsung return, jadi
+                // cover yang full-nya ADA di server tetap placeholder
+                // selamanya di daftar (baru muncul saat detail dibuka).
+                // Kini: unduh FULL sekali, downscale di memori ke
+                // reqWidth, tampilkan sebagai thumb. Full-nya disimpan
+                // .enc lokal oleh fetchCmsImageBytes, jadi unduhan ini
+                // hanya sekali per gambar; muat berikut dari lokal.
+                // Biaya: sekali unduh full (~400-600 KB) per cover yang
+                // thumb-nya hilang — perbaikan server yang benar adalah
+                // membuat baris .thumb.enc-nya di D1, supaya fallback
+                // ini tidak pernah terpakai.
+                if (!thumbShown && !loadFull && view.tag == assetPath) {
+                    val fullBytes = DataManager.fetchCmsImageBytes(context, assetPath, thumb = false)
+                    if (fullBytes != null && view.tag == assetPath) {
+                        val fullBmp = decodeBytes(fullBytes, reqWidth)
+                        if (fullBmp != null) {
+                            cache.put(tKey, fullBmp)
+                            view.post {
+                                if (view.tag == assetPath) {
+                                    stopAnimated(view)
+                                    view.setImageDrawable(BitmapDrawable(context.resources, fullBmp))
+                                }
+                            }
+                        }
+                    }
+                }
                 // v1.1.36: daftar cukup thumb — jangan unduh full di latar.
                 if (!loadFull) return@execute
                 if (view.tag != assetPath) return@execute
                 val fullBytes = DataManager.fetchCmsImageBytes(context, assetPath, thumb = false)
                 if (fullBytes == null) return@execute
+                // Full baru saja (di)unduh + tersimpan .enc lokal ->
+                // buang bitmap lama dari cache memori dulu supaya
+                // getDrawable di bawah mendekode byte BARU dari disk,
+                // bukan mengembalikan bitmap lama yang masih tersimpan.
+                invalidate(assetPath)
                 // Full sudah tersimpan .enc lokal -> tampil lewat jalur
                 // lokal biasa (cache + GIF animasi).
                 val full = getDrawable(context, assetPath, reqWidth)
