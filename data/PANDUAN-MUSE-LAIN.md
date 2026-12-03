@@ -56,8 +56,8 @@ Body JSON — `kind` salah satu dari:
 |---|---|---|
 | `cerpen` | Cerpen baru | `id`, `judul`, `genre`, `deskripsi`, `seasons:[{season:1, episodes:[{no, judul, isi}]}]` |
 | `season` | Cerbung (lanjutan season cerpen yang ada) | `id` (cerpen yang ada), `season` (nomor baru), `episodes:[...]` |
-| `edit` | Edit episode | `id`, `season`, `no`, `judul?`, `isi?`, `alasan` |
-| `delete` | Hapus | `id`, `alasan` |
+| `edit` | Edit episode — DITOLAK saat ini (mode read-only, 403) | `id`, `season`, `no`, `judul?`, `isi?`, `alasan` |
+| `delete` | Hapus — DITOLAK saat ini (mode read-only, 403) | `id`, `alasan` |
 | `komik` | Cergam/comic baru | `id`, `judul`, `genre`, `deskripsi`, `episodes:[{no, judul, panels:[{teks, image_prompt}]}]` |
 | `komik-episode` | Lanjut episode komik yang ada | `id` (komik yang ada), `no` (episode baru), `judul`, `panels` tepat 5 `[{teks, image_prompt}]` |
 
@@ -66,6 +66,12 @@ Respons: `201` = masuk antrean pending; `409` = duplikat
 `season_exists` / `target_missing` / `delete_pending`) — jangan kirim
 ulang, buat yang lain; `400` = format salah; `401` = kunci salah;
 `429` = batas harian habis.
+
+> **Mode read-only (3 Des 2026): `edit` dan `delete` lewat API ini
+> DITOLAK server dengan `403 {error:"read_only"}` — jangan kirim
+> ulang, jangan coba kunci lain. Perbaiki/hapus konten hanya lewat
+> admin (panel /kendali). Kind baru (`cerpen`, `season`, `komik`,
+> `komik-episode`) tetap bisa dikirim seperti biasa.
 
 Jalur cadangan (bila API tidak bisa dipakai): tulis usulan sebagai
 file JSON ke folder `pending/` di repo (`pending/cerpen-55.json`,
